@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+QWEN_IMAGE="${QWEN_IMAGE:-qwen-code-node-22-trixie:latest}"
+HOST_HOME="${HOME}"
+HOST_QWEN_DIR="${HOST_HOME}/.qwen"
+HOST_PWD="$(pwd -P)"
+
+mkdir -p "${HOST_QWEN_DIR}"
+
+if [[ ! -f "${HOST_QWEN_DIR}/settings.json" ]]; then
+  printf '{}\n' > "${HOST_QWEN_DIR}/settings.json"
+fi
+
+UID_GID="$(id -u):$(id -g)"
+
+TTY_ARGS=()
+if [[ -t 0 && -t 1 ]]; then
+  TTY_ARGS=(-it)
+fi
+
+exec docker run --rm \
+  "${TTY_ARGS[@]}" \
+  --user "${UID_GID}" \
+  -e HOME="${HOST_HOME}" \
+  -e TERM="${TERM:-xterm-256color}" \
+  -e NPM_CONFIG_CACHE="${HOST_HOME}/.qwen/npm-cache" \
+  -e XDG_CACHE_HOME="${HOST_HOME}/.qwen/xdg-cache" \
+  -v "${HOST_QWEN_DIR}:${HOST_HOME}/.qwen" \
+  -v "${HOST_PWD}:${HOST_PWD}" \
+  -w "${HOST_PWD}" \
+  --network host \
+  "${QWEN_IMAGE}" \
+  "$@"
