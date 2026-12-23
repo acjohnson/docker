@@ -1,7 +1,7 @@
 FULLTAG=registry.thejohnsons.site/debianbased:roundcube
 DOCKERFILE=Dockerfile
-PLUGIN_DIR=../roundcube-ai-inbox-plugin
-BUILD_HASH=$(shell git -C $(PLUGIN_DIR) rev-parse --short=8 HEAD 2>/dev/null || echo "")
+PLUGIN_REPO=https://github.com/acjohnson/roundcube-ai-inbox-plugin.git
+BUILD_HASH=$(shell git ls-remote $(PLUGIN_REPO) refs/heads/master 2>/dev/null | cut -c1-8)
 all: build
 
 build:
