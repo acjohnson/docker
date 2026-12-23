@@ -13,11 +13,13 @@ WORKDIR /usr/src/roundcubemail
 # Merge plugin deps into existing composer.json
 RUN composer config repositories.acjohnson-filters vcs https://gitlab.thejohnsons.site/acjohnson/roundcube-plugin-filters.git \
  && composer config repositories.acjohnson-advanced_search vcs https://gitlab.thejohnsons.site/acjohnson/roundcube-plugin-advanced_search.git \
+ && composer config repositories.acjohnson-ai_inbox vcs https://github.com/acjohnson/roundcube-ai-inbox-plugin.git \
  && composer require --update-no-dev --optimize-autoloader \
       acjohnson/filters:dev-master \
       acjohnson/advanced_search:dev-master \
       alexandregz/twofactor_gauthenticator:dev-master \
-      johndoh/contextmenu:dev-master
+      johndoh/contextmenu:dev-master \
+      acjohnson/ai_inbox:dev-master
 
 # Clone and prepare PrimitiveNotes plugin
 RUN git clone https://gitlab.thejohnsons.site/acjohnson/roundcube_primitivenotes.git plugins/primitivenotes \
@@ -56,6 +58,7 @@ COPY --from=builder /usr/src/roundcubemail/plugins/advanced_search /usr/src/roun
 COPY --from=builder /usr/src/roundcubemail/plugins/twofactor_gauthenticator /usr/src/roundcubemail/plugins/twofactor_gauthenticator
 COPY --from=builder /usr/src/roundcubemail/plugins/contextmenu /usr/src/roundcubemail/plugins/contextmenu
 COPY --from=builder /usr/src/roundcubemail/plugins/primitivenotes /usr/src/roundcubemail/plugins/primitivenotes
+COPY --from=builder /usr/src/roundcubemail/plugins/ai_inbox /usr/src/roundcubemail/plugins/ai_inbox
 
 # Copy the compiled CSS files
 COPY --from=builder /usr/src/roundcubemail/skins/elastic/styles/styles.css /usr/src/roundcubemail/skins/elastic/styles/styles.css
