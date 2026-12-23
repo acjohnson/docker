@@ -22,11 +22,11 @@ RUN composer config repositories.acjohnson-filters vcs https://gitlab.thejohnson
       acjohnson/ai_inbox:dev-master
 
 # Inject git commit hash into AI Inbox plugin for version identification
+ARG BUILD_HASH=""
 ARG SHOW_BUILD_HASH=true
 RUN cd /usr/src/roundcubemail/plugins/ai_inbox && \
-    if [ "$SHOW_BUILD_HASH" = "true" ]; then \
-        HASH=$(git rev-parse --short=8 HEAD) && \
-        sed -i "s/__BUILD_HASH__/$HASH/" ai_inbox.php; \
+    if [ "$SHOW_BUILD_HASH" = "true" ] && [ -n "$BUILD_HASH" ]; then \
+        sed -i "s/__BUILD_HASH__/$BUILD_HASH/" ai_inbox.php; \
     else \
         sed -i "s/__BUILD_HASH__//" ai_inbox.php; \
     fi
