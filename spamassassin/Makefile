@@ -1,4 +1,4 @@
-FULLTAG=registry.thejohnsons.site/debianbased:spamassassin-4.0.2
+FULLTAG=registry.thejohnsons.site/debianbased:spamassassin-4.0.3
 DOCKERFILE=Dockerfile
 all: build
 
