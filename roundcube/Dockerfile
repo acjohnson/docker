@@ -12,7 +12,7 @@ WORKDIR /usr/src/roundcubemail
 
 # Merge plugin deps into existing composer.json
 RUN composer config repositories.acjohnson-filters vcs https://gitlab.thejohnsons.site/acjohnson/roundcube-plugin-filters.git \
- && composer config repositories.acjohnson-advanced_search vcs https://gitlab.thejohnsons.site/acjohnson/roundcube-plugin-advanced_search.git \
+ && composer config repositories.acjohnson-advanced_search vcs https://github.com/acjohnson/roundcube_advanced_search.git \
  && composer config repositories.acjohnson-ai_inbox vcs https://github.com/acjohnson/roundcube-ai-inbox-plugin.git \
  && composer require --update-no-dev --optimize-autoloader \
       acjohnson/filters:dev-master \
