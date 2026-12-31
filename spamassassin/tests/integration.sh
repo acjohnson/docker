@@ -6,6 +6,7 @@ container="spamassassin-integration-$$"
 output_dir="${RUNNER_TEMP:-/tmp}/spamassassin-integration"
 fixture="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/known-spam.eml"
 mkdir -p "$output_dir"
+dcc_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/spamassassin-dcc.XXXXXX")"
 
 cleanup() {
     status=$?
@@ -15,29 +16,39 @@ cleanup() {
         tail -200 "$output_dir/spamd.log" >&2 || true
     fi
     docker rm -f "$container" >/dev/null 2>&1 || true
+    rm -rf "$dcc_dir"
 }
 trap cleanup EXIT
 
-docker run --detach --name "$container" --publish 127.0.0.1:783:783 "$image" >/dev/null
+start_container() {
+    docker run --detach --name "$container" --publish 127.0.0.1:783:783 \
+        --volume "$dcc_dir:/var/dcc" "$image" >/dev/null
+}
 
-ready=false
-for _ in {1..60}; do
-    if docker logs "$container" 2>&1 | grep -q 'spamd: server started'; then
-        ready=true
-        break
-    fi
-    if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != "true" ]]; then
-        echo "The SpamAssassin container exited during startup." >&2
-        exit 1
-    fi
-    sleep 2
-done
-if [[ "$ready" != true ]]; then
+wait_for_spamd() {
+    for _ in {1..60}; do
+        if docker logs "$container" 2>&1 | grep -q 'spamd: server started'; then
+            return 0
+        fi
+        if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != "true" ]]; then
+            echo "The SpamAssassin container exited during startup." >&2
+            return 1
+        fi
+        sleep 2
+    done
     echo "spamd did not report that it started within 120 seconds." >&2
-    exit 1
-fi
+    return 1
+}
 
-echo "spamd started successfully."
+# Reproduce the Ansible bind mount with an empty host directory owned by the
+# container's debian-spamd user. Query the IDs instead of assuming a fixed UID.
+docker run --rm --user root --entrypoint /bin/sh \
+    --volume "$dcc_dir:/var/dcc" "$image" \
+    -c 'chown "$(id -u debian-spamd):$(id -g debian-spamd)" /var/dcc'
+start_container
+wait_for_spamd
+
+echo "spamd started successfully with an empty DCC volume."
 
 docker exec "$container" test -x /usr/local/bin/cdcc
 docker exec "$container" test -x /usr/local/bin/dccproc
@@ -54,10 +65,13 @@ if ! docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
     exit 1
 fi
 cat "$output_dir/cdcc.info"
-if ! grep -Eq 'dcc[1-5]\.dcc-servers\.net' "$output_dir/cdcc.info"; then
-    echo "No public DCC server was reported by cdcc." >&2
-    exit 1
-fi
+for server in dcc1.dcc-servers.net dcc2.dcc-servers.net dcc3.dcc-servers.net \
+    dcc4.dcc-servers.net dcc5.dcc-servers.net; do
+    if ! grep -q "$server" "$output_dir/cdcc.info"; then
+        echo "Public DCC server $server was not reported by cdcc." >&2
+        exit 1
+    fi
+done
 
 # Test mode prevents learning or reporting the message to external databases.
 # A successful DCC query must return an X-DCC header in the plugin debug log.
@@ -95,3 +109,18 @@ if ! grep -Eq "dcc(proc|ifd) responded with 'X-DCC" "$output_dir/spamd-after-sca
 fi
 
 echo "SpamAssassin detected the known-spam message and DCC returned an X-DCC response."
+
+# Recreate the container with the same volume. The existing map must survive
+# unchanged rather than being reinitialized or replaced.
+map_checksum_before="$(docker exec "$container" sha256sum /var/dcc/map | awk '{print $1}')"
+docker stop "$container" >/dev/null
+docker rm "$container" >/dev/null
+start_container
+wait_for_spamd
+map_checksum_after="$(docker exec "$container" sha256sum /var/dcc/map | awk '{print $1}')"
+if [[ "$map_checksum_before" != "$map_checksum_after" ]]; then
+    echo "The DCC map changed when the container was recreated." >&2
+    exit 1
+fi
+
+echo "DCC map initialization is idempotent across container recreation."
