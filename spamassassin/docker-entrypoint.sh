@@ -6,6 +6,23 @@ set -eu
 OPTIONS=""
 . /etc/default/spamd
 
+# A bind mount of /var/dcc hides the map created by DCC's make install.
+# Initialize a missing or empty map as the user that runs spamd, but never
+# replace an existing nonempty map containing site-specific configuration.
+if [ ! -s /var/dcc/map ]; then
+    # Remove only an empty placeholder; cdcc refuses to create over it.
+    rm -f /var/dcc/map
+    runuser -u debian-spamd -- /usr/local/bin/cdcc -q -h /var/dcc \
+        "new map; load -" <<'EOF'
+dcc1.dcc-servers.net RTT+1000 ms anon
+dcc2.dcc-servers.net RTT+1000 ms anon
+dcc3.dcc-servers.net RTT+1000 ms anon
+dcc4.dcc-servers.net RTT+1000 ms anon
+dcc5.dcc-servers.net RTT+1000 ms anon
+EOF
+    test -s /var/dcc/map
+fi
+
 # Do not allow a daemonize option in a customized defaults file to detach
 # spamd from the container. Log to stderr because there is no syslog daemon.
 # OPTIONS is intentionally word-split into individual command-line arguments.
