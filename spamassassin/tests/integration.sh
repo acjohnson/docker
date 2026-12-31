@@ -5,6 +5,11 @@ set -Eeuo pipefail
 # an unexpected command failure into an annotation with the command as well.
 trap 'status=$?; printf "::error title=SpamAssassin integration failed::command=%s status=%s\\n" "$BASH_COMMAND" "$status" >&2' ERR
 
+fail() {
+    printf '::error title=SpamAssassin integration failed::line=%s\\n' "$1" >&2
+    exit 1
+}
+
 image="${IMAGE:-spamassassin-integration}"
 container="spamassassin-integration-$$"
 output_dir="${RUNNER_TEMP:-/tmp}/spamassassin-integration"
@@ -69,7 +74,7 @@ docker exec "$container" test -x /usr/local/bin/dccproc
 docker exec --user debian-spamd "$container" test -s /var/dcc/map
 if ! docker exec "$container" spamassassin --lint >"$output_dir/lint.log" 2>&1; then
     cat "$output_dir/lint.log" >&2
-    exit 1
+    fail "$LINENO"
 fi
 
 # The bind-mounted Bayes directory must be usable by the same UID as spamd.
@@ -80,13 +85,13 @@ if ! docker exec -i --user debian-spamd --env HOME=/var/lib/spamassassin \
     "$container" /usr/bin/sa-learn --spam --no-sync --dbpath "$bayes_base" \
     <"$fixture" >"$output_dir/sa-learn.out" 2>"$output_dir/sa-learn.err"; then
     cat "$output_dir/sa-learn.err" >&2
-    exit 1
+    fail "$LINENO"
 fi
 if ! docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
     "$container" /usr/bin/sa-learn --sync --dbpath "$bayes_base" \
     >"$output_dir/sa-learn-sync.out" 2>"$output_dir/sa-learn-sync.err"; then
     cat "$output_dir/sa-learn-sync.err" >&2
-    exit 1
+    fail "$LINENO"
 fi
 docker exec --user debian-spamd "$container" test -s "${bayes_base}_toks"
 docker exec --user debian-spamd "$container" test -s "${bayes_base}_seen"
@@ -95,21 +100,21 @@ bayes_uid="$(docker exec "$container" id -u debian-spamd)"
 bayes_gid="$(docker exec "$container" id -g debian-spamd)"
 if [[ "$(stat -c '%u:%g' "$bayes_dir/.spamassassin")" != "$bayes_uid:$bayes_gid" ]]; then
     echo "The Bayes state directory has the wrong owner." >&2
-    exit 1
+    fail "$LINENO"
 fi
 
 if ! docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
     "$container" /usr/local/bin/cdcc -q -h /var/dcc info \
     >"$output_dir/cdcc.info" 2>&1; then
     cat "$output_dir/cdcc.info" >&2
-    exit 1
+    fail "$LINENO"
 fi
 cat "$output_dir/cdcc.info"
 for server in dcc1.dcc-servers.net dcc2.dcc-servers.net dcc3.dcc-servers.net \
     dcc4.dcc-servers.net dcc5.dcc-servers.net; do
     if ! grep -q "$server" "$output_dir/cdcc.info"; then
         echo "Public DCC server $server was not reported by cdcc." >&2
-        exit 1
+        fail "$LINENO"
     fi
 done
 
@@ -119,12 +124,12 @@ if ! docker exec -i --user debian-spamd --env HOME=/var/lib/spamassassin \
     "$container" spamassassin -t -D dcc <"$fixture" \
     >"$output_dir/dcc-scan.log" 2>&1; then
     cat "$output_dir/dcc-scan.log" >&2
-    exit 1
+    fail "$LINENO"
 fi
 cat "$output_dir/dcc-scan.log"
 if ! grep -Eq "dcc(proc|ifd) responded with 'X-DCC" "$output_dir/dcc-scan.log"; then
     echo "SpamAssassin did not receive an X-DCC response." >&2
-    exit 1
+    fail "$LINENO"
 fi
 
 # Exercise the actual daemon/client path as well as the direct scanner test.
@@ -132,20 +137,20 @@ if ! docker exec -i --user debian-spamd --env HOME=/var/lib/spamassassin \
     "$container" spamc -d 127.0.0.1 -p 783 <"$fixture" \
     >"$output_dir/spamc.out" 2>"$output_dir/spamc.err"; then
     cat "$output_dir/spamc.err" >&2
-    exit 1
+    fail "$LINENO"
 fi
 cat "$output_dir/spamc.err" >&2
 if ! grep -q 'X-Spam-Status: Yes' "$output_dir/spamc.out"; then
     echo "spamd did not classify the GTUBE message as spam." >&2
     cat "$output_dir/spamc.out" >&2
-    exit 1
+    fail "$LINENO"
 fi
 
 docker logs "$container" >"$output_dir/spamd-after-scan.log" 2>&1
 if ! grep -Eq "dcc(proc|ifd) responded with 'X-DCC" "$output_dir/spamd-after-scan.log"; then
     echo "spamd did not log an X-DCC response for the spamc scan." >&2
     tail -200 "$output_dir/spamd-after-scan.log" >&2
-    exit 1
+    fail "$LINENO"
 fi
 
 # An unavailable spamd must be a temporary failure, not safe-fallback success.
@@ -160,7 +165,7 @@ set -e
 if [[ "$spamc_status" -ne 75 ]]; then
     echo "spamc -x -X returned $spamc_status instead of EX_TEMPFAIL (75)." >&2
     cat "$output_dir/spamc-unavailable.err" >&2
-    exit 1
+    fail "$LINENO"
 fi
 
 echo "SpamAssassin detected the known-spam message and DCC returned an X-DCC response."
@@ -185,12 +190,12 @@ if ! docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
     "$container" /usr/local/bin/cdcc -q -h /var/dcc info \
     >"$output_dir/cdcc-after-restart.info" 2>&1; then
     cat "$output_dir/cdcc-after-restart.info" >&2
-    exit 1
+    fail "$LINENO"
 fi
 cat "$output_dir/cdcc-after-restart.info"
 if ! grep -q '192\.0\.2\.1' "$output_dir/cdcc-after-restart.info"; then
     echo "The existing DCC map was replaced when the container was recreated." >&2
-    exit 1
+    fail "$LINENO"
 fi
 
 echo "DCC map initialization and Bayes persistence are idempotent across container recreation."
