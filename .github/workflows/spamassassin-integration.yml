@@ -35,7 +35,11 @@ jobs:
           cat "${RUNNER_TEMP}/integration-output.log"
           if (( status != 0 )); then
             echo "::error::Integration test failed with status $status"
-            tail -80 "${RUNNER_TEMP}/integration-output.log" | while IFS= read -r line; do
+            {
+              head -15 "${RUNNER_TEMP}/integration-output.log"
+              grep -E -i 'error|failed|failure|no such|permission|not found|runuser|cdcc|public dcc|spamd started|container exited|x-dcc response|map initialization|dcc map|spamassassin did|spamd did' "${RUNNER_TEMP}/integration-output.log" | tail -25
+              tail -10 "${RUNNER_TEMP}/integration-output.log"
+            } | while IFS= read -r line; do
               echo "::error::$line"
             done
           fi
