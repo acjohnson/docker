@@ -172,6 +172,7 @@ docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
 spamc_status=$?
 set -e
 if [[ "$spamc_status" -ne 75 ]]; then
+    printf '::error title=SpamAssassin integration failed::spamc_status=%s expected=75\n' "$spamc_status" >&2
     echo "spamc -x -X returned $spamc_status instead of EX_TEMPFAIL (75)." >&2
     cat "$output_dir/spamc-unavailable.err" >&2
     exit 1
