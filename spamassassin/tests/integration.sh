@@ -16,7 +16,12 @@ cleanup() {
         tail -200 "$output_dir/spamd.log" >&2 || true
     fi
     docker rm -f "$container" >/dev/null 2>&1 || true
-    rm -rf "$dcc_dir"
+    # The container may have changed the temporary directory's ownership.
+    # Use the image's root user to make it removable by the CI runner.
+    docker run --rm --user root --entrypoint /bin/sh \
+        --volume "$dcc_dir:/var/dcc" "$image" \
+        -c 'chmod -R a+rwX /var/dcc' >/dev/null 2>&1 || true
+    rm -rf "$dcc_dir" || true
 }
 trap cleanup EXIT
 
@@ -110,16 +115,27 @@ fi
 
 echo "SpamAssassin detected the known-spam message and DCC returned an X-DCC response."
 
-# Recreate the container with the same volume. The existing map must survive
-# unchanged rather than being reinitialized or replaced.
-map_checksum_before="$(docker exec "$container" sha256sum /var/dcc/map | awk '{print $1}')"
+# Add a sentinel entry before recreating the container. DCC can legitimately
+# update RTT data in the map during scans, so a checksum is not a valid test of
+# preservation. The sentinel must survive if initialization is idempotent.
+docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
+    "$container" /usr/local/bin/cdcc -q -h /var/dcc \
+    "add 192.0.2.1 RTT+1000 ms anon"
+
 docker stop "$container" >/dev/null
 docker rm "$container" >/dev/null
 start_container
 wait_for_spamd
-map_checksum_after="$(docker exec "$container" sha256sum /var/dcc/map | awk '{print $1}')"
-if [[ "$map_checksum_before" != "$map_checksum_after" ]]; then
-    echo "The DCC map changed when the container was recreated." >&2
+
+if ! docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
+    "$container" /usr/local/bin/cdcc -q -h /var/dcc info \
+    >"$output_dir/cdcc-after-restart.info" 2>&1; then
+    cat "$output_dir/cdcc-after-restart.info" >&2
+    exit 1
+fi
+cat "$output_dir/cdcc-after-restart.info"
+if ! grep -q '192\.0\.2\.1' "$output_dir/cdcc-after-restart.info"; then
+    echo "The existing DCC map was replaced when the container was recreated." >&2
     exit 1
 fi
 
