@@ -9,13 +9,9 @@ mkdir -p "$output_dir"
 dcc_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/spamassassin-dcc.XXXXXX")"
 bayes_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/spamassassin-bayes.XXXXXX")"
 bayes_base="/var/lib/spamassassin/.spamassassin/bayes"
-stage=initialization
 
 cleanup() {
     status=$?
-    if (( status != 0 )); then
-        printf '::error title=SpamAssassin integration failed::stage=%s status=%s\n' "$stage" "$status" >&2
-    fi
     docker logs "$container" >"$output_dir/spamd.log" 2>&1 || true
     if (( status != 0 )); then
         echo "--- spamd log (last 200 lines) ---" >&2
@@ -72,8 +68,6 @@ if ! docker exec "$container" spamassassin --lint >"$output_dir/lint.log" 2>&1; 
     exit 1
 fi
 
-stage=bayes-learning
-
 # The bind-mounted Bayes directory must be usable by the same UID as spamd.
 # Learn one real message and sync it before checking the persistent files.
 docker exec --user debian-spamd "$container" test -d /var/lib/spamassassin/.spamassassin
@@ -104,8 +98,6 @@ if [[ "$bayes_owner" != "$bayes_uid:$bayes_gid" ]]; then
     exit 1
 fi
 
-stage=dcc-info
-
 if ! docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
     "$container" /usr/local/bin/cdcc -q -h /var/dcc info \
     >"$output_dir/cdcc.info" 2>&1; then
@@ -121,8 +113,6 @@ for server in dcc1.dcc-servers.net dcc2.dcc-servers.net dcc3.dcc-servers.net \
     fi
 done
 
-stage=dcc-scan
-
 # Test mode prevents learning or reporting the message to external databases.
 # A successful DCC query must return an X-DCC header in the plugin debug log.
 if ! docker exec -i --user debian-spamd --env HOME=/var/lib/spamassassin \
@@ -136,8 +126,6 @@ if ! grep -Eq "dcc(proc|ifd) responded with 'X-DCC" "$output_dir/dcc-scan.log"; 
     echo "SpamAssassin did not receive an X-DCC response." >&2
     exit 1
 fi
-
-stage=spamc-scan
 
 # Exercise the actual daemon/client path as well as the direct scanner test.
 if ! docker exec -i --user debian-spamd --env HOME=/var/lib/spamassassin \
@@ -160,11 +148,9 @@ if ! grep -Eq "dcc(proc|ifd) responded with 'X-DCC" "$output_dir/spamd-after-sca
     exit 1
 fi
 
-stage=spamc-tempfail
-
 # An unavailable spamd must be a temporary failure, not safe-fallback success.
 set +e
-docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
+docker exec -i --user debian-spamd --env HOME=/var/lib/spamassassin \
     "$container" /usr/bin/spamc -d 127.0.0.1 -p 1 \
     --connect-timeout 1 --timeout 1 -x -X \
     <"$fixture" >"$output_dir/spamc-unavailable.out" \
@@ -172,15 +158,12 @@ docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
 spamc_status=$?
 set -e
 if [[ "$spamc_status" -ne 75 ]]; then
-    printf '::error title=SpamAssassin integration failed::spamc_status=%s expected=75\n' "$spamc_status" >&2
     echo "spamc -x -X returned $spamc_status instead of EX_TEMPFAIL (75)." >&2
     cat "$output_dir/spamc-unavailable.err" >&2
     exit 1
 fi
 
 echo "SpamAssassin detected the known-spam message and DCC returned an X-DCC response."
-
-stage=recreation
 
 # Add a sentinel entry before recreating the container. DCC can legitimately
 # update RTT data in the map during scans, so a checksum is not a valid test of
@@ -193,8 +176,6 @@ docker stop "$container" >/dev/null
 docker rm "$container" >/dev/null
 start_container
 wait_for_spamd
-
-stage=persistence
 
 # The learned database must survive the same recreation as the DCC map.
 docker exec --user debian-spamd "$container" test -s "${bayes_base}_toks"
