@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+
+# Raw Actions logs are not always accessible to repository maintainers. Turn
+# an unexpected command failure into an annotation with the command as well.
+trap 'status=$?; printf "::error title=SpamAssassin integration failed::command=%s status=%s\\n" "$BASH_COMMAND" "$status" >&2' ERR
 
 image="${IMAGE:-spamassassin-integration}"
 container="spamassassin-integration-$$"
