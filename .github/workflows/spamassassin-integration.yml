@@ -35,13 +35,24 @@ jobs:
           cat "${RUNNER_TEMP}/integration-output.log"
           if (( status != 0 )); then
             echo "::error::Integration test failed with status $status"
-            {
-              head -15 "${RUNNER_TEMP}/integration-output.log"
-              grep -E -i 'error|failed|failure|no such|permission|not found|runuser|cdcc|public dcc|spamd started|container exited|x-dcc response|map initialization|dcc map|spamassassin did|spamd did' "${RUNNER_TEMP}/integration-output.log" | tail -25
-              tail -10 "${RUNNER_TEMP}/integration-output.log"
-            } | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+            python3 - "${RUNNER_TEMP}/integration-output.log" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], errors="replace").read()
+lines = text.splitlines()
+pattern = re.compile(
+    r"error|failed|failure|no such|permission|not found|runuser|cdcc|"
+    r"public dcc|spamd started|container exited|x-dcc|map initialization|"
+    r"dcc map|spamassassin did|spamd did|dcc ->|fatal|spamc|lint",
+    re.IGNORECASE,
+)
+selected = [line for line in lines if pattern.search(line)]
+selected = list(dict.fromkeys(lines[:15] + selected[-50:] + lines[-15:]))
+message = "\n".join(selected)[-30000:]
+message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+print("::error::" + message)
+PY
           fi
           exit "$status"
 
