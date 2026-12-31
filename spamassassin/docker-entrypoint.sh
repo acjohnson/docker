@@ -23,6 +23,15 @@ EOF
     test -s /var/dcc/map
 fi
 
+# /var/lib/spamassassin is bind-mounted by Ansible, hiding the image's
+# pre-created state directory. Recreate it and repair ownership left by older
+# root-run learning jobs before spamd or sa-learn uses the shared Bayes DB.
+# This does not touch the DCC map or replace any existing database files.
+install -d -o debian-spamd -g debian-spamd -m 0700 \
+    /var/lib/spamassassin/.spamassassin
+chown -R debian-spamd:debian-spamd /var/lib/spamassassin
+chmod 0700 /var/lib/spamassassin/.spamassassin
+
 # Do not allow a daemonize option in a customized defaults file to detach
 # spamd from the container. Log to stderr because there is no syslog daemon.
 # OPTIONS is intentionally word-split into individual command-line arguments.
