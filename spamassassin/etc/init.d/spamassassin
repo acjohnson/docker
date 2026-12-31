@@ -20,20 +20,20 @@ DAEMON=/usr/sbin/spamd
 NAME=spamd
 SNAME=spamassassin
 DESC="SpamAssassin Mail Filter Daemon"
-PIDFILE="/var/run/$NAME.pid"
+PIDFILE="/var/lib/spamassassin/$NAME.pid"
 
 export TMPDIR=/tmp
 # Apparently people have trouble if this isn't explicitly set...
 
-# Defaults - don't touch, edit /etc/default/spamassassin
+# Defaults - don't touch, edit /etc/default/spamd
 OPTIONS=""
 NICE=
 
 . /lib/lsb/init-functions
 
-test -f /etc/default/spamassassin && . /etc/default/spamassassin
+test -f /etc/default/spamd && . /etc/default/spamd
 
-DOPTIONS="--pidfile=$PIDFILE"
+DOPTIONS="-d --pidfile=$PIDFILE"
 
 # Note: check_enabled should go away as soon as possible after the
 # next stable release to complete the transition away from using

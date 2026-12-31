@@ -1,0 +1,3 @@
+# DCC is built from source in the Dockerfile. Plugin settings belong in
+# .cf files; preprocessing files should only load plugins.
+loadplugin Mail::SpamAssassin::Plugin::DCC

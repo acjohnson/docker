@@ -10,7 +10,8 @@
 # spamassassin enable", to enable the spamd service.
 
 # Options
-# See man spamd for possible options. The -d option is automatically added.
+# See man spamd for possible options. The container entrypoint runs spamd in
+# the foreground; the SysV init script adds -d when it is used directly.
 
 # SpamAssassin uses a preforking model, so be careful! You need to
 # make sure --max-children is not set to anything higher than 5,
@@ -21,7 +22,7 @@ OPTIONS="-D --create-prefs --max-children 5 --helper-home-dir=/var/lib/spamassas
 # Where should spamd write its PID to file? If you use the -u or
 # --username option above, this needs to be writable by that user.
 # Otherwise, the init script will not be able to shut spamd down.
-PIDFILE="/var/run/spamd.pid"
+PIDFILE="/var/lib/spamassassin/spamd.pid"
 
 # Set nice level of spamd
 #NICE="--nicelevel 15"

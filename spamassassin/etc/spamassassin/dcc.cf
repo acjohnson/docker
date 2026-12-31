@@ -1,0 +1,6 @@
+# Client-only DCC configuration. The image builds dccproc and cdcc from
+# source; no local dccd or dccifd daemon is required.
+use_dcc 1
+dcc_home /var/dcc
+dcc_path /usr/local/bin/dccproc
+dcc_timeout 5
