@@ -28,7 +28,18 @@ jobs:
       - name: Test spamd and DCC
         env:
           IMAGE: spamassassin-integration
-        run: bash spamassassin/tests/integration.sh
+        run: |
+          set +e
+          bash spamassassin/tests/integration.sh >"${RUNNER_TEMP}/integration-output.log" 2>&1
+          status=$?
+          cat "${RUNNER_TEMP}/integration-output.log"
+          if (( status != 0 )); then
+            echo "::error::Integration test failed with status $status"
+            tail -80 "${RUNNER_TEMP}/integration-output.log" | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          exit "$status"
 
       - name: Upload integration logs
         if: always()
