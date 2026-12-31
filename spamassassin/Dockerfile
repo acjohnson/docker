@@ -39,6 +39,7 @@ RUN apt update && \
 # Load DCC only after its client programs have been installed. Plugin loading
 # belongs in .pre files; settings belong in .cf files.
 COPY ./etc/spamassassin/local.pre /etc/spamassassin/local.pre
+COPY ./etc/spamassassin/local.cf /etc/spamassassin/local.cf
 COPY ./etc/spamassassin/dcc.cf /etc/spamassassin/dcc.cf
 
 RUN spamassassin --lint -L && \

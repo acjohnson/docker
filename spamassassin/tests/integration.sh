@@ -7,6 +7,8 @@ output_dir="${RUNNER_TEMP:-/tmp}/spamassassin-integration"
 fixture="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/known-spam.eml"
 mkdir -p "$output_dir"
 dcc_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/spamassassin-dcc.XXXXXX")"
+bayes_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/spamassassin-bayes.XXXXXX")"
+bayes_base="/var/lib/spamassassin/.spamassassin/bayes"
 
 cleanup() {
     status=$?
@@ -19,15 +21,17 @@ cleanup() {
     # The container may have changed the temporary directory's ownership.
     # Use the image's root user to make it removable by the CI runner.
     docker run --rm --user root --entrypoint /bin/sh \
-        --volume "$dcc_dir:/var/dcc" "$image" \
-        -c 'chmod -R a+rwX /var/dcc' >/dev/null 2>&1 || true
-    rm -rf "$dcc_dir" || true
+        --volume "$dcc_dir:/var/dcc" \
+        --volume "$bayes_dir:/var/lib/spamassassin" "$image" \
+        -c 'chmod -R a+rwX /var/dcc /var/lib/spamassassin' >/dev/null 2>&1 || true
+    rm -rf "$dcc_dir" "$bayes_dir" || true
 }
 trap cleanup EXIT
 
 start_container() {
     docker run --detach --name "$container" --publish 127.0.0.1:783:783 \
-        --volume "$dcc_dir:/var/dcc" "$image" >/dev/null
+        --volume "$dcc_dir:/var/dcc" \
+        --volume "$bayes_dir:/var/lib/spamassassin" "$image" >/dev/null
 }
 
 wait_for_spamd() {
@@ -45,8 +49,9 @@ wait_for_spamd() {
     return 1
 }
 
-# Reproduce the Ansible bind mount with an empty host directory owned by the
-# container's debian-spamd user. Query the IDs instead of assuming a fixed UID.
+# Reproduce the Ansible bind mount with an empty DCC directory owned by the
+# container's debian-spamd user. Leave the Bayes directory root-owned to test
+# the entrypoint's ownership repair. Query IDs instead of assuming a fixed UID.
 docker run --rm --user root --entrypoint /bin/sh \
     --volume "$dcc_dir:/var/dcc" "$image" \
     -c 'chown "$(id -u debian-spamd):$(id -g debian-spamd)" /var/dcc'
@@ -60,6 +65,32 @@ docker exec "$container" test -x /usr/local/bin/dccproc
 docker exec --user debian-spamd "$container" test -s /var/dcc/map
 if ! docker exec "$container" spamassassin --lint >"$output_dir/lint.log" 2>&1; then
     cat "$output_dir/lint.log" >&2
+    exit 1
+fi
+
+# The bind-mounted Bayes directory must be usable by the same UID as spamd.
+# Learn one real message and sync it before checking the persistent files.
+docker exec --user debian-spamd "$container" test -d /var/lib/spamassassin/.spamassassin
+docker exec --user debian-spamd "$container" test -w /var/lib/spamassassin/.spamassassin
+if ! docker exec -i --user debian-spamd --env HOME=/var/lib/spamassassin \
+    "$container" /usr/bin/sa-learn --spam --no-sync --dbpath "$bayes_base" \
+    <"$fixture" >"$output_dir/sa-learn.out" 2>"$output_dir/sa-learn.err"; then
+    cat "$output_dir/sa-learn.err" >&2
+    exit 1
+fi
+if ! docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
+    "$container" /usr/bin/sa-learn --sync --dbpath "$bayes_base" \
+    >"$output_dir/sa-learn-sync.out" 2>"$output_dir/sa-learn-sync.err"; then
+    cat "$output_dir/sa-learn-sync.err" >&2
+    exit 1
+fi
+docker exec --user debian-spamd "$container" test -s "${bayes_base}_toks"
+docker exec --user debian-spamd "$container" test -s "${bayes_base}_seen"
+
+bayes_uid="$(docker exec "$container" id -u debian-spamd)"
+bayes_gid="$(docker exec "$container" id -g debian-spamd)"
+if [[ "$(stat -c '%u:%g' "$bayes_dir/.spamassassin")" != "$bayes_uid:$bayes_gid" ]]; then
+    echo "The Bayes state directory has the wrong owner." >&2
     exit 1
 fi
 
@@ -113,6 +144,21 @@ if ! grep -Eq "dcc(proc|ifd) responded with 'X-DCC" "$output_dir/spamd-after-sca
     exit 1
 fi
 
+# An unavailable spamd must be a temporary failure, not safe-fallback success.
+set +e
+docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
+    "$container" /usr/bin/spamc -d 127.0.0.1 -p 1 \
+    --connect-timeout 1 --timeout 1 -x -X \
+    <"$fixture" >"$output_dir/spamc-unavailable.out" \
+    2>"$output_dir/spamc-unavailable.err"
+spamc_status=$?
+set -e
+if [[ "$spamc_status" -ne 75 ]]; then
+    echo "spamc -x -X returned $spamc_status instead of EX_TEMPFAIL (75)." >&2
+    cat "$output_dir/spamc-unavailable.err" >&2
+    exit 1
+fi
+
 echo "SpamAssassin detected the known-spam message and DCC returned an X-DCC response."
 
 # Add a sentinel entry before recreating the container. DCC can legitimately
@@ -127,6 +173,10 @@ docker rm "$container" >/dev/null
 start_container
 wait_for_spamd
 
+# The learned database must survive the same recreation as the DCC map.
+docker exec --user debian-spamd "$container" test -s "${bayes_base}_toks"
+docker exec --user debian-spamd "$container" test -s "${bayes_base}_seen"
+
 if ! docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
     "$container" /usr/local/bin/cdcc -q -h /var/dcc info \
     >"$output_dir/cdcc-after-restart.info" 2>&1; then
@@ -139,4 +189,4 @@ if ! grep -q '192\.0\.2\.1' "$output_dir/cdcc-after-restart.info"; then
     exit 1
 fi
 
-echo "DCC map initialization is idempotent across container recreation."
+echo "DCC map initialization and Bayes persistence are idempotent across container recreation."
