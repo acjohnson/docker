@@ -3,10 +3,10 @@ set -Eeuo pipefail
 
 # Raw Actions logs are not always accessible to repository maintainers. Turn
 # an unexpected command failure into an annotation with the command as well.
-trap 'status=$?; printf "::error title=SpamAssassin integration failed::command=%s status=%s\\n" "$BASH_COMMAND" "$status" >&2' ERR
+trap 'status=$?; printf "::error title=SpamAssassin integration failed::command=%s status=%s\n" "$BASH_COMMAND" "$status" >&2' ERR
 
 fail() {
-    printf '::error title=SpamAssassin integration failed::line=%s\\n' "$1" >&2
+    printf '::error title=SpamAssassin integration failed::line=%s %s\n' "$1" "${2:-}" >&2
     exit 1
 }
 
@@ -100,7 +100,7 @@ bayes_uid="$(docker exec "$container" id -u debian-spamd)"
 bayes_gid="$(docker exec "$container" id -g debian-spamd)"
 if [[ "$(stat -c '%u:%g' "$bayes_dir/.spamassassin")" != "$bayes_uid:$bayes_gid" ]]; then
     echo "The Bayes state directory has the wrong owner." >&2
-    fail "$LINENO"
+    fail "$LINENO" "expected=$bayes_uid:$bayes_gid actual=$(stat -c '%u:%g' "$bayes_dir/.spamassassin")"
 fi
 
 if ! docker exec --user debian-spamd --env HOME=/var/lib/spamassassin \
